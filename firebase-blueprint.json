@@ -1,0 +1,254 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "User Profile",
+      "description": "Private user account record including subscription state, download quotas, adult access, and earned badge.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 32 },
+        "photoURL": { "type": "string", "maxLength": 500 },
+        "subscriptionPlanId": { "type": "string", "enum": ["free", "pass_2h", "pass_1d", "pass_1w", "pass_2w", "pass_1m", "pass_3m"] },
+        "subscriptionExpiresAt": { "type": "number" },
+        "downloadsRemaining": { "type": "number" },
+        "downloadsUnlimited": { "type": "boolean" },
+        "adultAccess": { "type": "boolean" },
+        "adultExpiresAt": { "type": "number" },
+        "badge": { "type": "string", "enum": ["Newcomer", "Founding Member", "Top Watcher", "Binge Champion", "VIP Cinema", "Verified Critic"] },
+        "watchMinutes": { "type": "number" },
+        "downloadsCount": { "type": "number" },
+        "ratingsCount": { "type": "number" },
+        "isSuspended": { "type": "boolean" },
+        "lastVoucherCode": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "lastPaymentRef": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "lastGrantId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "email", "subscriptionPlanId", "downloadsRemaining", "downloadsUnlimited", "adultAccess", "badge", "watchMinutes", "downloadsCount", "ratingsCount", "isSuspended", "createdAt", "updatedAt"]
+    },
+    "PublicProfile": {
+      "title": "Public Profile",
+      "description": "Public non-PII user badge and watch activity summary for community leaderboards.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "photoURL": { "type": "string", "maxLength": 500 },
+        "badge": { "type": "string", "enum": ["Newcomer", "Founding Member", "Top Watcher", "Binge Champion", "VIP Cinema", "Verified Critic"] },
+        "watchMinutes": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "badge", "watchMinutes", "updatedAt"]
+    },
+    "WatchProgress": {
+      "title": "Watch Progress",
+      "description": "Per-title playback resume position for a signed-in user.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "itemId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "poster": { "type": "string", "maxLength": 500 },
+        "category": { "type": "string", "enum": ["movies", "series", "k-drama", "adult"] },
+        "currentTime": { "type": "number" },
+        "duration": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "itemId", "title", "category", "currentTime", "duration", "updatedAt"]
+    },
+    "DownloadRecord": {
+      "title": "Download Record",
+      "description": "Saved offline download record for a signed-in user.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "itemId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "poster": { "type": "string", "maxLength": 500 },
+        "category": { "type": "string", "enum": ["movies", "series", "k-drama", "adult"] },
+        "sizeLabel": { "type": "string", "maxLength": 32 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "itemId", "title", "category", "sizeLabel", "createdAt"]
+    },
+    "SavedMedia": {
+      "title": "Saved Media Record",
+      "description": "Liked or favorited movie/series record stored under a user profile.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "itemId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "poster": { "type": "string", "maxLength": 500 },
+        "category": { "type": "string", "enum": ["movies", "series", "k-drama", "adult"] },
+        "kind": { "type": "string", "enum": ["movie", "series"] },
+        "year": { "type": "number" },
+        "rating": { "type": "number" },
+        "vj": { "type": "string", "maxLength": 80 },
+        "duration": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "itemId", "title", "category", "updatedAt"]
+    },
+    "Voucher": {
+      "title": "Activation Voucher",
+      "description": "Single-use subscription voucher generated by admin and redeemed atomically.",
+      "type": "object",
+      "properties": {
+        "code": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "planId": { "type": "string", "enum": ["pass_2h", "pass_1d", "pass_1w", "pass_2w", "pass_1m", "pass_3m", "pass_adult_1m"] },
+        "amountUgx": { "type": "number" },
+        "durationHours": { "type": "number" },
+        "downloadLimit": { "type": ["number", "null"] },
+        "isAdult": { "type": "boolean" },
+        "isUsed": { "type": "boolean" },
+        "createdBy": { "type": "string", "maxLength": 160 },
+        "redeemedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "redeemedEmail": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "redeemedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["code", "planId", "amountUgx", "durationHours", "isAdult", "isUsed", "createdBy", "createdAt"]
+    },
+    "PendingGrant": {
+      "title": "Manual User Pass Grant",
+      "description": "Admin-created pass activation grant keyed by normalized email or phone number for automatic claim on user sign-in.",
+      "type": "object",
+      "properties": {
+        "grantId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targetType": { "type": "string", "enum": ["email", "phone"] },
+        "targetValue": { "type": "string", "minLength": 3, "maxLength": 160 },
+        "displayName": { "type": "string", "maxLength": 80 },
+        "planId": { "type": "string", "enum": ["pass_2h", "pass_1d", "pass_1w", "pass_2w", "pass_1m", "pass_3m", "pass_adult_1m"] },
+        "amountUgx": { "type": "number" },
+        "durationHours": { "type": "number" },
+        "downloadLimit": { "type": ["number", "null"] },
+        "isAdult": { "type": "boolean" },
+        "badge": { "type": "string", "enum": ["Newcomer", "Founding Member", "Top Watcher", "Binge Champion", "VIP Cinema", "Verified Critic"] },
+        "claimed": { "type": "boolean" },
+        "claimedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "claimedEmail": { "type": "string", "maxLength": 160 },
+        "createdBy": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "claimedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["grantId", "targetType", "targetValue", "planId", "amountUgx", "durationHours", "isAdult", "claimed", "createdBy", "createdAt"]
+    },
+    "MediaOverride": {
+      "title": "Media Override & Vault Title",
+      "description": "Direct MP4/HLS backup stream override or 18+ Adult Vault catalog item.",
+      "type": "object",
+      "properties": {
+        "itemId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "videoUrl": { "type": "string", "minLength": 8, "maxLength": 1200 },
+        "poster": { "type": "string", "maxLength": 500 },
+        "category": { "type": "string", "enum": ["movies", "series", "k-drama", "adult"] },
+        "vj": { "type": "string", "maxLength": 80 },
+        "year": { "type": "number" },
+        "description": { "type": "string", "maxLength": 1000 },
+        "isAdult": { "type": "boolean" },
+        "updatedBy": { "type": "string", "maxLength": 160 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["itemId", "title", "videoUrl", "category", "isAdult", "updatedBy", "updatedAt"]
+    },
+    "AppNotification": {
+      "title": "App Notification",
+      "description": "Broadcast updates pushed by the admin to all UGstream users.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "body": { "type": "string", "minLength": 1, "maxLength": 600 },
+        "type": { "type": "string", "enum": ["release", "promo", "update", "alert"] },
+        "createdBy": { "type": "string", "maxLength": 160 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["title", "body", "type", "createdBy", "createdAt"]
+    },
+    "PaymentRecord": {
+      "title": "Payment Record",
+      "description": "Subscription payment reference created by a user and confirmed upon gateway completion or admin approval.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "planId": { "type": "string", "enum": ["pass_2h", "pass_1d", "pass_1w", "pass_2w", "pass_1m", "pass_3m", "pass_adult_1m"] },
+        "amountUgx": { "type": "number" },
+        "phone": { "type": "string", "maxLength": 32 },
+        "method": { "type": "string", "enum": ["mtn", "airtel", "card"] },
+        "reference": { "type": "string", "minLength": 4, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "status": { "type": "string", "enum": ["pending", "pending_verification", "completed", "rejected"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "planId", "amountUgx", "method", "reference", "status", "createdAt", "updatedAt"]
+    },
+    "AppRating": {
+      "title": "App Rating",
+      "description": "User rating and optional comment submitted from Rate Our App.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "stars": { "type": "number" },
+        "comment": { "type": "string", "maxLength": 400 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "stars", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user account, PII, and subscription status."
+    },
+    "/users/{userId}/watchProgress/{itemId}": {
+      "schema": { "$ref": "#/entities/WatchProgress" },
+      "description": "Per-user resume playback progress subcollection."
+    },
+    "/users/{userId}/downloads/{itemId}": {
+      "schema": { "$ref": "#/entities/DownloadRecord" },
+      "description": "Per-user saved offline download records."
+    },
+    "/users/{userId}/likes/{itemId}": {
+      "schema": { "$ref": "#/entities/SavedMedia" },
+      "description": "Per-user liked movies and series."
+    },
+    "/users/{userId}/favorites/{itemId}": {
+      "schema": { "$ref": "#/entities/SavedMedia" },
+      "description": "Per-user saved favorites."
+    },
+    "/vouchers/{code}": {
+      "schema": { "$ref": "#/entities/Voucher" },
+      "description": "Activation codes generated by admin and redeemed transactionally."
+    },
+    "/pendingGrants/{grantId}": {
+      "schema": { "$ref": "#/entities/PendingGrant" },
+      "description": "Manual pass grants assigned by admin via email or phone before user sign-in."
+    },
+    "/mediaOverrides/{itemId}": {
+      "schema": { "$ref": "#/entities/MediaOverride" },
+      "description": "Direct MP4/HLS backup streams and 18+ Adult Vault catalog."
+    },
+    "/publicProfiles/{userId}": {
+      "schema": { "$ref": "#/entities/PublicProfile" },
+      "description": "Non-PII public badges and top watcher leaderboard."
+    },
+    "/notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/AppNotification" },
+      "description": "Global update announcements broadcast by admin."
+    },
+    "/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/PaymentRecord" },
+      "description": "Subscription checkout records keyed by payment reference."
+    },
+    "/ratings/{ratingId}": {
+      "schema": { "$ref": "#/entities/AppRating" },
+      "description": "User ratings and feedback."
+    }
+  }
+}

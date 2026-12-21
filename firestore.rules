@@ -1,0 +1,596 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---- Shared Hardened Primitives ----
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isVerified()
+        && request.auth.token.email is string
+        && (request.auth.token.email.lower() in ['gostreamug@gmail.com', 'lovins256@gmail.com']);
+    }
+
+    function isValidBadge(badge) {
+      return badge in ['Newcomer', 'Founding Member', 'Top Watcher', 'Binge Champion', 'VIP Cinema', 'Verified Critic'];
+    }
+
+    function isValidPlan(planId) {
+      return planId in ['free', 'pass_2h', 'pass_1d', 'pass_1w', 'pass_2w', 'pass_1m', 'pass_3m'];
+    }
+
+    function isValidCheckoutPlan(planId) {
+      return planId in ['pass_2h', 'pass_1d', 'pass_1w', 'pass_2w', 'pass_1m', 'pass_3m', 'pass_adult_1m'];
+    }
+
+    function isValidCategory(category) {
+      return category in ['movies', 'series', 'k-drama', 'adult'];
+    }
+
+    // ---- Validation Blueprints ----
+    function isValidUserProfile(data) {
+      return data.keys().hasAll([
+          'uid', 'displayName', 'email', 'subscriptionPlanId',
+          'downloadsRemaining', 'downloadsUnlimited', 'adultAccess',
+          'badge', 'watchMinutes', 'downloadsCount', 'ratingsCount',
+          'isSuspended', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'uid', 'displayName', 'email', 'phone', 'photoURL',
+          'subscriptionPlanId', 'subscriptionExpiresAt',
+          'downloadsRemaining', 'downloadsUnlimited',
+          'adultAccess', 'adultExpiresAt', 'badge',
+          'watchMinutes', 'downloadsCount', 'ratingsCount',
+          'isSuspended', 'lastVoucherCode', 'lastPaymentRef', 'lastGrantId',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 32))
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 500))
+        && isValidPlan(data.subscriptionPlanId)
+        && (!('subscriptionExpiresAt' in data) || (data.subscriptionExpiresAt is number && data.subscriptionExpiresAt >= 0))
+        && data.downloadsRemaining is number && data.downloadsRemaining >= 0 && data.downloadsRemaining <= 10000
+        && data.downloadsUnlimited is bool
+        && data.adultAccess is bool
+        && (!('adultExpiresAt' in data) || (data.adultExpiresAt is number && data.adultExpiresAt >= 0))
+        && isValidBadge(data.badge)
+        && data.watchMinutes is number && data.watchMinutes >= 0 && data.watchMinutes <= 10000000
+        && data.downloadsCount is number && data.downloadsCount >= 0 && data.downloadsCount <= 100000
+        && data.ratingsCount is number && data.ratingsCount >= 0 && data.ratingsCount <= 10000
+        && data.isSuspended is bool
+        && (!('lastVoucherCode' in data) || isValidId(data.lastVoucherCode))
+        && (!('lastPaymentRef' in data) || isValidId(data.lastPaymentRef))
+        && (!('lastGrantId' in data) || isValidId(data.lastGrantId))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPublicProfile(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'badge', 'watchMinutes', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'photoURL', 'badge', 'watchMinutes', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 500))
+        && isValidBadge(data.badge)
+        && data.watchMinutes is number && data.watchMinutes >= 0 && data.watchMinutes <= 10000000
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidWatchProgress(data) {
+      return data.keys().hasAll(['uid', 'itemId', 'title', 'category', 'currentTime', 'duration', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'itemId', 'title', 'poster', 'category', 'currentTime', 'duration', 'updatedAt'])
+        && isValidId(data.uid)
+        && isValidId(data.itemId)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && (!('poster' in data) || (data.poster is string && data.poster.size() <= 500))
+        && isValidCategory(data.category)
+        && data.currentTime is number && data.currentTime >= 0 && data.currentTime <= 86400
+        && data.duration is number && data.duration >= 1 && data.duration <= 86400
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDownloadRecord(data) {
+      return data.keys().hasAll(['uid', 'itemId', 'title', 'category', 'sizeLabel', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'itemId', 'title', 'poster', 'category', 'sizeLabel', 'createdAt'])
+        && isValidId(data.uid)
+        && isValidId(data.itemId)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && (!('poster' in data) || (data.poster is string && data.poster.size() <= 500))
+        && isValidCategory(data.category)
+        && data.sizeLabel is string && data.sizeLabel.size() >= 1 && data.sizeLabel.size() <= 32
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSavedMedia(data) {
+      return data.keys().hasAll(['uid', 'itemId', 'title', 'category', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'itemId', 'title', 'poster', 'category', 'kind', 'year', 'rating', 'vj', 'duration', 'updatedAt'])
+        && isValidId(data.uid)
+        && isValidId(data.itemId)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && (!('poster' in data) || (data.poster is string && data.poster.size() <= 500))
+        && isValidCategory(data.category)
+        && (!('kind' in data) || data.kind in ['movie', 'series'])
+        && (!('year' in data) || (data.year is number && data.year >= 1900 && data.year <= 2100))
+        && (!('rating' in data) || (data.rating is number && data.rating >= 0 && data.rating <= 10))
+        && (!('vj' in data) || (data.vj is string && data.vj.size() <= 80))
+        && (!('duration' in data) || (data.duration is string && data.duration.size() <= 40))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidVoucher(data) {
+      return data.keys().hasAll(['code', 'planId', 'amountUgx', 'durationHours', 'isAdult', 'isUsed', 'createdBy', 'createdAt'])
+        && data.keys().hasOnly([
+          'code', 'planId', 'amountUgx', 'durationHours', 'downloadLimit',
+          'isAdult', 'isUsed', 'createdBy', 'redeemedBy', 'redeemedEmail', 'createdAt', 'redeemedAt'
+        ])
+        && isValidId(data.code)
+        && isValidCheckoutPlan(data.planId)
+        && data.amountUgx is number && data.amountUgx >= 500 && data.amountUgx <= 500000
+        && data.durationHours is number && data.durationHours >= 1 && data.durationHours <= 8760
+        && (!('downloadLimit' in data) || data.downloadLimit == null || (data.downloadLimit is number && data.downloadLimit >= 0 && data.downloadLimit <= 10000))
+        && data.isAdult is bool
+        && data.isUsed is bool
+        && data.createdBy is string && data.createdBy.size() >= 3 && data.createdBy.size() <= 160
+        && (!('redeemedBy' in data) || isValidId(data.redeemedBy))
+        && (!('redeemedEmail' in data) || (data.redeemedEmail is string && data.redeemedEmail.size() <= 160))
+        && data.createdAt is timestamp
+        && (!('redeemedAt' in data) || data.redeemedAt is timestamp);
+    }
+
+    function isValidPendingGrant(data) {
+      return data.keys().hasAll(['grantId', 'targetType', 'targetValue', 'planId', 'amountUgx', 'durationHours', 'isAdult', 'claimed', 'createdBy', 'createdAt'])
+        && data.keys().hasOnly([
+          'grantId', 'targetType', 'targetValue', 'displayName', 'planId', 'amountUgx',
+          'durationHours', 'downloadLimit', 'isAdult', 'badge', 'claimed',
+          'claimedBy', 'claimedEmail', 'createdBy', 'createdAt', 'claimedAt'
+        ])
+        && isValidId(data.grantId)
+        && data.targetType in ['email', 'phone']
+        && data.targetValue is string && data.targetValue.size() >= 3 && data.targetValue.size() <= 160
+        && (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 80))
+        && isValidCheckoutPlan(data.planId)
+        && data.amountUgx is number && data.amountUgx >= 500 && data.amountUgx <= 500000
+        && data.durationHours is number && data.durationHours >= 1 && data.durationHours <= 8760
+        && (!('downloadLimit' in data) || data.downloadLimit == null || (data.downloadLimit is number && data.downloadLimit >= 0 && data.downloadLimit <= 10000))
+        && data.isAdult is bool
+        && (!('badge' in data) || isValidBadge(data.badge))
+        && data.claimed is bool
+        && (!('claimedBy' in data) || isValidId(data.claimedBy))
+        && (!('claimedEmail' in data) || (data.claimedEmail is string && data.claimedEmail.size() <= 160))
+        && data.createdBy is string && data.createdBy.size() >= 3 && data.createdBy.size() <= 160
+        && data.createdAt is timestamp
+        && (!('claimedAt' in data) || data.claimedAt is timestamp);
+    }
+
+    function isValidMediaOverride(data) {
+      return data.keys().hasAll(['itemId', 'title', 'videoUrl', 'category', 'isAdult', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['itemId', 'title', 'videoUrl', 'poster', 'category', 'vj', 'year', 'description', 'isAdult', 'updatedBy', 'updatedAt'])
+        && isValidId(data.itemId)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.videoUrl is string && data.videoUrl.size() >= 8 && data.videoUrl.size() <= 1200
+        && (!('poster' in data) || (data.poster is string && data.poster.size() <= 500))
+        && isValidCategory(data.category)
+        && (!('vj' in data) || (data.vj is string && data.vj.size() <= 80))
+        && (!('year' in data) || (data.year is number && data.year >= 1900 && data.year <= 2100))
+        && (!('description' in data) || (data.description is string && data.description.size() <= 1000))
+        && data.isAdult is bool
+        && data.updatedBy is string && data.updatedBy.size() >= 3 && data.updatedBy.size() <= 160
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidNotification(data) {
+      return data.keys().hasAll(['title', 'body', 'type', 'createdBy', 'createdAt'])
+        && data.keys().hasOnly(['title', 'body', 'type', 'createdBy', 'createdAt'])
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 120
+        && data.body is string && data.body.size() >= 1 && data.body.size() <= 600
+        && data.type in ['release', 'promo', 'update', 'alert']
+        && data.createdBy is string && data.createdBy.size() >= 3 && data.createdBy.size() <= 160
+        && data.createdAt is timestamp;
+    }
+
+    function isValidPaymentRecord(data) {
+      return data.keys().hasAll(['uid', 'email', 'planId', 'amountUgx', 'method', 'reference', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'planId', 'amountUgx', 'phone', 'method', 'reference', 'status', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 160
+        && isValidCheckoutPlan(data.planId)
+        && data.amountUgx is number && data.amountUgx >= 500 && data.amountUgx <= 500000
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 32))
+        && data.method in ['mtn', 'airtel', 'card']
+        && isValidId(data.reference)
+        && data.status in ['pending', 'pending_verification', 'completed', 'rejected']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAppRating(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'stars', 'createdAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'stars', 'comment', 'createdAt'])
+        && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && data.stars is number && data.stars >= 1 && data.stars <= 5
+        && (!('comment' in data) || (data.comment is string && data.comment.size() <= 400))
+        && data.createdAt is timestamp;
+    }
+
+    // Verify atomic redemption of an unused voucher in the same transaction
+    function isValidVoucherRedemption(userId) {
+      let code = incoming().lastVoucherCode;
+      let beforeV = get(/databases/$(database)/documents/vouchers/$(code)).data;
+      let afterV = getAfter(/databases/$(database)/documents/vouchers/$(code)).data;
+      return isValidId(code)
+        && beforeV.isUsed == false
+        && afterV.isUsed == true
+        && afterV.redeemedBy == userId
+        && (
+          (
+            beforeV.isAdult == true
+            && incoming().diff(existing()).affectedKeys().hasOnly(['adultAccess', 'adultExpiresAt', 'lastVoucherCode', 'updatedAt'])
+            && incoming().adultAccess == true
+          ) || (
+            beforeV.isAdult == false
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'subscriptionPlanId', 'subscriptionExpiresAt', 'downloadsRemaining', 'downloadsUnlimited', 'lastVoucherCode', 'updatedAt'
+            ])
+            && incoming().subscriptionPlanId == beforeV.planId
+            && incoming().downloadsUnlimited == (beforeV.downloadLimit == null)
+          )
+        );
+    }
+
+    // Verify atomic unlocking of user pass when pending payment transitions to completed
+    function isValidPaymentActivation(userId) {
+      let payRef = incoming().lastPaymentRef;
+      let beforeP = get(/databases/$(database)/documents/payments/$(payRef)).data;
+      let afterP = getAfter(/databases/$(database)/documents/payments/$(payRef)).data;
+      return isValidId(payRef)
+        && beforeP.uid == userId
+        && beforeP.status == 'pending'
+        && afterP.status == 'completed'
+        && (
+          (
+            beforeP.planId == 'pass_adult_1m'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['adultAccess', 'adultExpiresAt', 'lastPaymentRef', 'updatedAt'])
+            && incoming().adultAccess == true
+          ) || (
+            beforeP.planId in ['pass_2h', 'pass_1d', 'pass_1w', 'pass_2w', 'pass_1m', 'pass_3m']
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'subscriptionPlanId', 'subscriptionExpiresAt', 'downloadsRemaining', 'downloadsUnlimited', 'badge', 'lastPaymentRef', 'updatedAt'
+            ])
+            && incoming().subscriptionPlanId == beforeP.planId
+            && (incoming().badge == existing().badge || (beforeP.planId == 'pass_3m' && incoming().badge == 'VIP Cinema'))
+          )
+        );
+    }
+
+    // Verify atomic claim of an admin-issued pendingGrant by matching email or phone
+    function isValidPendingGrantClaim(userId) {
+      let grantId = incoming().lastGrantId;
+      let beforeG = get(/databases/$(database)/documents/pendingGrants/$(grantId)).data;
+      let afterG = getAfter(/databases/$(database)/documents/pendingGrants/$(grantId)).data;
+      let matchesTarget =
+        (beforeG.targetType == 'email' && isVerified() && beforeG.targetValue == request.auth.token.email.lower())
+        || (beforeG.targetType == 'phone' && (incoming().phone == beforeG.targetValue || ('phone' in existing() && existing().phone == beforeG.targetValue)));
+      return isValidId(grantId)
+        && beforeG.claimed == false
+        && afterG.claimed == true
+        && afterG.claimedBy == userId
+        && matchesTarget
+        && (
+          (
+            beforeG.isAdult == true
+            && incoming().diff(existing()).affectedKeys().hasOnly(['adultAccess', 'adultExpiresAt', 'lastGrantId', 'phone', 'updatedAt'])
+            && incoming().adultAccess == true
+          ) || (
+            beforeG.isAdult == false
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'subscriptionPlanId', 'subscriptionExpiresAt', 'downloadsRemaining', 'downloadsUnlimited', 'badge', 'lastGrantId', 'phone', 'updatedAt'
+            ])
+            && incoming().subscriptionPlanId == beforeG.planId
+            && incoming().downloadsUnlimited == (beforeG.downloadLimit == null)
+            && (!('badge' in beforeG) || incoming().badge == beforeG.badge || incoming().badge == existing().badge)
+          )
+        );
+    }
+
+    // ---- Users (Private PII & Subscription State) ----
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isValidId(userId)
+        && isSignedIn()
+        && isValidUserProfile(incoming())
+        && incoming().uid == userId
+        && (
+          (
+            isOwner(userId)
+            && incoming().email == request.auth.token.email
+            && incoming().subscriptionPlanId == 'free'
+            && incoming().downloadsRemaining == 0
+            && incoming().downloadsUnlimited == false
+            && incoming().adultAccess == false
+            && incoming().isSuspended == false
+            && incoming().badge in ['Newcomer', 'Founding Member']
+            && incoming().createdAt == request.time
+            && incoming().updatedAt == request.time
+          ) || isAdmin()
+        );
+
+      allow update: if isValidId(userId)
+        && isSignedIn()
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isOwner(userId)
+            && (
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'displayName', 'phone', 'photoURL', 'watchMinutes', 'downloadsCount', 'ratingsCount', 'updatedAt'
+              ])
+              || (
+                incoming().diff(existing()).affectedKeys().hasAny(['lastVoucherCode'])
+                && isValidVoucherRedemption(userId)
+              )
+              || (
+                incoming().diff(existing()).affectedKeys().hasAny(['lastPaymentRef'])
+                && isValidPaymentActivation(userId)
+              )
+              || (
+                incoming().diff(existing()).affectedKeys().hasAny(['lastGrantId'])
+                && isValidPendingGrantClaim(userId)
+              )
+            )
+          )
+        );
+
+      allow delete: if isValidId(userId) && isAdmin();
+
+      // Resume playback progress subcollection
+      match /watchProgress/{itemId} {
+        allow get: if isValidId(userId) && isValidId(itemId) && (isOwner(userId) || isAdmin());
+        allow list: if isValidId(userId) && (isOwner(userId) || isAdmin());
+        allow create: if isValidId(userId) && isValidId(itemId)
+          && isOwner(userId)
+          && isValidWatchProgress(incoming())
+          && incoming().uid == userId
+          && incoming().itemId == itemId
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId) && isValidId(itemId)
+          && isOwner(userId)
+          && isValidWatchProgress(incoming())
+          && incoming().uid == existing().uid
+          && incoming().itemId == existing().itemId
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['currentTime', 'duration', 'poster', 'title', 'updatedAt']);
+        allow delete: if isValidId(userId) && isValidId(itemId) && (isOwner(userId) || isAdmin());
+      }
+
+      // Offline downloads subcollection
+      match /downloads/{itemId} {
+        allow get: if isValidId(userId) && isValidId(itemId) && (isOwner(userId) || isAdmin());
+        allow list: if isValidId(userId) && (isOwner(userId) || isAdmin());
+        allow create: if isValidId(userId) && isValidId(itemId)
+          && isOwner(userId)
+          && isValidDownloadRecord(incoming())
+          && incoming().uid == userId
+          && incoming().itemId == itemId
+          && incoming().createdAt == request.time;
+        allow delete: if isValidId(userId) && isValidId(itemId) && (isOwner(userId) || isAdmin());
+      }
+
+      // Synced Likes subcollection
+      match /likes/{itemId} {
+        allow get: if isValidId(userId) && isValidId(itemId) && (isOwner(userId) || isAdmin());
+        allow list: if isValidId(userId) && (isOwner(userId) || isAdmin());
+        allow create, update: if isValidId(userId) && isValidId(itemId)
+          && isOwner(userId)
+          && isValidSavedMedia(incoming())
+          && incoming().uid == userId
+          && incoming().itemId == itemId
+          && incoming().updatedAt == request.time;
+        allow delete: if isValidId(userId) && isValidId(itemId) && (isOwner(userId) || isAdmin());
+      }
+
+      // Synced Favorites subcollection
+      match /favorites/{itemId} {
+        allow get: if isValidId(userId) && isValidId(itemId) && (isOwner(userId) || isAdmin());
+        allow list: if isValidId(userId) && (isOwner(userId) || isAdmin());
+        allow create, update: if isValidId(userId) && isValidId(itemId)
+          && isOwner(userId)
+          && isValidSavedMedia(incoming())
+          && incoming().uid == userId
+          && incoming().itemId == itemId
+          && incoming().updatedAt == request.time;
+        allow delete: if isValidId(userId) && isValidId(itemId) && (isOwner(userId) || isAdmin());
+      }
+    }
+
+    // ---- Activation Vouchers / Codes ----
+    match /vouchers/{code} {
+      allow get: if isSignedIn() && isValidId(code);
+      allow list: if isAdmin();
+      allow create: if isAdmin()
+        && isValidId(code)
+        && isValidVoucher(incoming())
+        && incoming().code == code
+        && incoming().isUsed == false
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(code) && (
+        isAdmin()
+        || (
+          isSignedIn()
+          && isValidVoucher(incoming())
+          && existing().isUsed == false
+          && incoming().isUsed == true
+          && incoming().redeemedBy == request.auth.uid
+          && incoming().redeemedEmail == request.auth.token.email
+          && incoming().redeemedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['isUsed', 'redeemedBy', 'redeemedEmail', 'redeemedAt'])
+        )
+      );
+      allow delete: if isAdmin();
+    }
+
+    // ---- Manual Pass Grants (Admin adds by phone or email; user claims on sign-in) ----
+    match /pendingGrants/{grantId} {
+      allow get: if isSignedIn() && isValidId(grantId);
+      allow list: if isAdmin();
+      allow create: if isAdmin()
+        && isValidId(grantId)
+        && isValidPendingGrant(incoming())
+        && incoming().grantId == grantId
+        && incoming().claimed == false
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(grantId) && (
+        isAdmin()
+        || (
+          isSignedIn()
+          && isValidPendingGrant(incoming())
+          && existing().claimed == false
+          && incoming().claimed == true
+          && incoming().claimedBy == request.auth.uid
+          && incoming().claimedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['claimed', 'claimedBy', 'claimedEmail', 'claimedAt'])
+          && (
+            (existing().targetType == 'email' && isVerified() && existing().targetValue == request.auth.token.email.lower())
+            || existing().targetType == 'phone'
+          )
+        )
+      );
+      allow delete: if isValidId(grantId) && isAdmin();
+    }
+
+    // ---- Backup Direct Streams & 18+ Vault Entries (Public Read, Admin Write) ----
+    match /mediaOverrides/{itemId} {
+      allow get, list: if true;
+      allow create, update: if isAdmin()
+        && isValidId(itemId)
+        && isValidMediaOverride(incoming())
+        && incoming().itemId == itemId
+        && incoming().updatedAt == request.time;
+      allow delete: if isAdmin();
+    }
+
+    // ---- Public Profiles (Non-PII Badges & Leaderboard) ----
+    match /publicProfiles/{userId} {
+      allow get: if isValidId(userId);
+      allow list: if true;
+      allow create: if isValidId(userId)
+        && isSignedIn()
+        && isValidPublicProfile(incoming())
+        && incoming().uid == userId
+        && (
+          (isOwner(userId) && incoming().badge in ['Newcomer', 'Founding Member'] && incoming().updatedAt == request.time)
+          || isAdmin()
+        );
+      allow update: if isValidId(userId)
+        && isSignedIn()
+        && isValidPublicProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin()
+          || (
+            isOwner(userId)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'watchMinutes', 'badge', 'updatedAt'])
+            && incoming().badge == get(/databases/$(database)/documents/users/$(userId)).data.badge
+          )
+        );
+      allow delete: if isValidId(userId) && isAdmin();
+    }
+
+    // ---- Broadcast Notifications (All Users Read, Admin Writes) ----
+    match /notifications/{notificationId} {
+      allow get: if isValidId(notificationId);
+      allow list: if true;
+      allow create: if isValidId(notificationId)
+        && isAdmin()
+        && isValidNotification(incoming())
+        && incoming().createdBy == request.auth.token.email
+        && incoming().createdAt == request.time;
+      allow update: if isValidId(notificationId)
+        && isAdmin()
+        && isValidNotification(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'body', 'type']);
+      allow delete: if isValidId(notificationId) && isAdmin();
+    }
+
+    // ---- Payments Ledger (Owner creates pending, Gateway completion unlocks or Admin reconciles) ----
+    match /payments/{paymentId} {
+      allow get: if isValidId(paymentId) && (isAdmin() || (isSignedIn() && existing().uid == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
+      allow create: if isValidId(paymentId)
+        && isSignedIn()
+        && isValidPaymentRecord(incoming())
+        && incoming().reference == paymentId
+        && incoming().uid == request.auth.uid
+        && incoming().email == request.auth.token.email
+        && incoming().status in ['pending', 'pending_verification']
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(paymentId)
+        && isValidPaymentRecord(incoming())
+        && incoming().uid == existing().uid
+        && incoming().reference == existing().reference
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+        && (
+          isAdmin()
+          || (
+            isSignedIn()
+            && existing().uid == request.auth.uid
+            && existing().status == 'pending'
+            && incoming().status == 'completed'
+          )
+        );
+      allow delete: if isValidId(paymentId) && isAdmin();
+    }
+
+    // ---- App Ratings & Feedback ----
+    match /ratings/{ratingId} {
+      allow get: if isValidId(ratingId) && (isAdmin() || (isSignedIn() && existing().uid == request.auth.uid));
+      allow list: if isAdmin() || (isSignedIn() && resource.data.uid == request.auth.uid);
+      allow create: if isValidId(ratingId)
+        && isSignedIn()
+        && isValidAppRating(incoming())
+        && incoming().uid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow delete: if isValidId(ratingId) && (isAdmin() || (isSignedIn() && existing().uid == request.auth.uid));
+    }
+  }
+}
