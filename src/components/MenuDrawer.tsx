@@ -8,6 +8,7 @@ import {
   Heart,
   History,
   ImageDown,
+  LogIn,
   QrCode,
   Settings,
   Share2,
@@ -38,6 +39,7 @@ interface MenuDrawerProps {
   onOpenPlans: () => void;
   onPlayItem: (item: MediaItem) => void;
   onRequireSignIn: () => void;
+  onOpenGetStarted?: () => void;
 }
 
 type DrawerSection = 'menu' | 'settings' | 'downloads' | 'history' | 'favorites' | 'qr' | 'rate';
@@ -58,6 +60,7 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
   onOpenPlans,
   onPlayItem,
   onRequireSignIn,
+  onOpenGetStarted,
 }) => {
   const [section, setSection] = useState<DrawerSection>('menu');
   const [autoplay, setAutoplay] = useState(() => localStorage.getItem('ug_autoplay') !== '0');
@@ -79,7 +82,8 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
 
   if (!open) return null;
 
-  const baseOrigin = typeof window !== 'undefined' ? window.location.origin : 'https://ugstream.app';
+  const rawOrigin = typeof window !== 'undefined' ? window.location.origin : 'https://ugstream.app';
+  const baseOrigin = rawOrigin.replace('://ais-dev-', '://ais-pre-');
   const qrValue =
     qrMode === 'install'
       ? `${baseOrigin}/?install=1`
@@ -210,6 +214,22 @@ export const MenuDrawer: React.FC<MenuDrawerProps> = ({
         <div className="flex-1 overflow-y-auto p-4 space-y-1.5">
           {section === 'menu' && (
             <>
+              {!userProfile && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleClose();
+                    if (onOpenGetStarted) onOpenGetStarted();
+                    else onRequireSignIn();
+                  }}
+                  className="w-full flex items-center justify-between gap-3 px-4 h-12 mb-2 rounded-xl bg-[#F5B324] hover:bg-amber-400 text-[#0B0D11] text-sm font-bold shadow-sm cursor-pointer"
+                >
+                  <span className="flex items-center gap-2.5">
+                    <LogIn className="w-[18px] h-[18px]" />
+                    Get Started · Sign In
+                  </span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => setSection('settings')}

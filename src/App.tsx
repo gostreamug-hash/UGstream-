@@ -15,7 +15,7 @@ import {
   setDoc,
   updateDoc,
 } from 'firebase/firestore';
-import { Headphones, Loader2, Lock, RefreshCw, RotateCcw, Share2, Ticket, X } from 'lucide-react';
+import { Download, Headphones, Loader2, Lock, RefreshCw, RotateCcw, Share2, ShieldCheck, Ticket, X } from 'lucide-react';
 import {
   ADMIN_EMAILS,
   APP_VERSION,
@@ -62,6 +62,7 @@ import { LegalModal } from './components/LegalModal';
 import { OfflineIndicator, PWAInstallSection } from './components/PWAInstallSection';
 import { ProfileView } from './components/ProfileView';
 import { AdminConsole } from './components/AdminConsole';
+import { LogoMark } from './components/LogoMark';
 
 const LOCAL_PROGRESS_KEY = 'ugstream_guest_progress_v1';
 const LOCAL_LIKES_KEY = 'ugstream_likes_v1';
@@ -231,24 +232,35 @@ function UGstreamApp() {
   const loadCatalog = useCallback(async () => {
     setCatalogLoading(true);
     setCatalogError('');
-    try {
-      const res = await fetch('/api/catalog');
-      const data = (await res.json()) as CatalogResponse;
-      if (!res.ok || data.source !== 'live') {
-        setCatalogError(data.error || 'Could not load live movies catalog.');
-        return;
+    for (let attempt = 1; attempt <= 2; attempt++) {
+      try {
+        const res = await fetch('/api/catalog');
+        const data = (await res.json()) as CatalogResponse;
+        if (res.ok && data.source === 'live') {
+          setHotSlides(data.hot ?? []);
+          setNewReleases(data.newReleases ?? []);
+          setMoviesList(data.movies ?? []);
+          setSeriesList(data.series ?? []);
+          setKdramaList(data.kDrama ?? []);
+          setTotals(data.totals ?? { movies: 0, series: 0 });
+          setCatalogLoading(false);
+          return;
+        }
+        if (res.status === 401 || attempt >= 2) {
+          setCatalogError(data.error || 'Could not load live movies catalog.');
+          setCatalogLoading(false);
+          return;
+        }
+      } catch {
+        if (attempt >= 2) {
+          setCatalogError('Network error loading live movies catalog.');
+          setCatalogLoading(false);
+          return;
+        }
       }
-      setHotSlides(data.hot ?? []);
-      setNewReleases(data.newReleases ?? []);
-      setMoviesList(data.movies ?? []);
-      setSeriesList(data.series ?? []);
-      setKdramaList(data.kDrama ?? []);
-      setTotals(data.totals ?? { movies: 0, series: 0 });
-    } catch {
-      setCatalogError('Network error loading live movies catalog.');
-    } finally {
-      setCatalogLoading(false);
+      await new Promise((r) => setTimeout(r, 600));
     }
+    setCatalogLoading(false);
   }, []);
 
   const loadOverrides = useCallback(async () => {
@@ -354,7 +366,7 @@ function UGstreamApp() {
     }
   };
 
-  // Gentle One-Tap Google sign-in prompt
+  // Blurred Get Started Google sign-in menu when signed out
   useEffect(() => {
     if (!authReady || firebaseUser) {
       setOneTapVisible(false);
@@ -364,7 +376,7 @@ function UGstreamApp() {
       if (!sessionStorage.getItem('ug_onetap_dismissed')) {
         setOneTapVisible(true);
       }
-    }, 10500);
+    }, 450);
     return () => window.clearTimeout(timer);
   }, [authReady, firebaseUser]);
 
@@ -373,7 +385,32 @@ function UGstreamApp() {
     const pubRef = doc(db, 'publicProfiles', user.uid);
     try {
       let loadedProfile: UserProfile | null = null;
-      const snap = await getDoc(userRef);
+      let snap;
+      try {
+        snap = await getDoc(userRef);
+      } catch (err) {
+        console.warn('Firestore offline or unreachable during profile load:', err);
+        // Fall back to a default guest/local profile when offline so UI doesn't crash
+        setUserProfile({
+          uid: user.uid,
+          displayName: (user.displayName || user.email?.split('@')[0] || 'UG Viewer').slice(0, 80),
+          email: user.email || '',
+          photoURL: (user.photoURL || '').slice(0, 500),
+          subscriptionPlanId: 'free',
+          downloadsRemaining: 0,
+          downloadsUnlimited: false,
+          adultAccess: false,
+          badge: 'Founding Member',
+          watchMinutes: 0,
+          downloadsCount: 0,
+          ratingsCount: 0,
+          isSuspended: false,
+          createdAt: serverTimestamp() as any,
+          updatedAt: serverTimestamp() as any,
+        });
+        return;
+      }
+
       if (snap.exists()) {
         loadedProfile = snap.data() as UserProfile;
       } else {
@@ -394,7 +431,7 @@ function UGstreamApp() {
           isSuspended: false,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
-        });
+        }).catch(() => {});
         await setDoc(pubRef, {
           uid: user.uid,
           displayName: cleanName,
@@ -402,9 +439,9 @@ function UGstreamApp() {
           badge: 'Founding Member',
           watchMinutes: 0,
           updatedAt: serverTimestamp(),
-        });
-        const refreshed = await getDoc(userRef);
-        if (refreshed.exists()) {
+        }).catch(() => {});
+        const refreshed = await getDoc(userRef).catch(() => null);
+        if (refreshed && refreshed.exists()) {
           loadedProfile = refreshed.data() as UserProfile;
         }
       }
@@ -415,8 +452,8 @@ function UGstreamApp() {
           lastPlanName: '',
         }));
         if (grantRes.claimedCount > 0) {
-          const afterGrant = await getDoc(userRef);
-          if (afterGrant.exists()) {
+          const afterGrant = await getDoc(userRef).catch(() => null);
+          if (afterGrant && afterGrant.exists()) {
             loadedProfile = afterGrant.data() as UserProfile;
           }
           showToast(`Unlocked: ${grantRes.lastPlanName}!`);
@@ -425,18 +462,18 @@ function UGstreamApp() {
       }
 
       const [progSnap, dlSnap, likesSnap, favSnap] = await Promise.all([
-        getDocs(query(collection(db, 'users', user.uid, 'watchProgress'), limit(40))),
-        getDocs(query(collection(db, 'users', user.uid, 'downloads'), limit(40))),
+        getDocs(query(collection(db, 'users', user.uid, 'watchProgress'), limit(40))).catch(() => ({ docs: [] })),
+        getDocs(query(collection(db, 'users', user.uid, 'downloads'), limit(40))).catch(() => ({ docs: [] })),
         getDocs(query(collection(db, 'users', user.uid, 'likes'), limit(100))).catch(() => null),
         getDocs(query(collection(db, 'users', user.uid, 'favorites'), limit(100))).catch(() => null),
       ]);
       const nextProg: Record<string, WatchProgress> = {};
-      progSnap.docs.forEach((d) => {
+      progSnap.docs.forEach((d: any) => {
         const data = d.data() as WatchProgress;
         nextProg[data.itemId] = data;
       });
       setProgressMap((prev) => ({ ...prev, ...nextProg }));
-      setDownloads(dlSnap.docs.map((d) => d.data() as DownloadRecord));
+      setDownloads(dlSnap.docs.map((d: any) => d.data() as DownloadRecord));
 
       if (likesSnap) {
         const remoteLikes: Record<string, boolean> = {};
@@ -472,7 +509,7 @@ function UGstreamApp() {
         });
       }
     } catch (err) {
-      handleFirestoreError(err, OperationType.GET, `users/${user.uid}`);
+      console.warn('Profile load non-fatal network error:', err);
     }
   };
 
@@ -1402,35 +1439,106 @@ function UGstreamApp() {
       </button>
 
       {oneTapVisible && !firebaseUser && (
-        <div className="fixed top-28 right-3.5 z-40 w-[290px] rounded-2xl bg-white dark:bg-[#161A23] border border-neutral-200 dark:border-white/15 shadow-2xl p-4">
-          <div className="flex items-start justify-between gap-2">
-            <div>
-              <div className="text-sm font-bold text-neutral-900 dark:text-white">
-                One-Tap Sign In
-              </div>
-              <p className="text-xs text-neutral-500 dark:text-neutral-400 mt-0.5">
-                Sync resume playback, downloads & earn Top Watcher badges.
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/65 backdrop-blur-md"
+          onClick={() => {
+            setOneTapVisible(false);
+            sessionStorage.setItem('ug_onetap_dismissed', '1');
+          }}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="get-started-title"
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-sm rounded-3xl bg-white/92 dark:bg-[#121620]/88 backdrop-blur-xl border border-neutral-200/90 dark:border-white/15 shadow-2xl p-6 space-y-5"
+          >
+            <div className="flex items-center justify-between">
+              <LogoMark compact />
+              <button
+                type="button"
+                onClick={() => {
+                  setOneTapVisible(false);
+                  sessionStorage.setItem('ug_onetap_dismissed', '1');
+                }}
+                aria-label="Close get started sign in menu"
+                className="w-9 h-9 rounded-full bg-neutral-100 dark:bg-white/10 hover:bg-neutral-200 dark:hover:bg-white/20 flex items-center justify-center text-neutral-600 dark:text-neutral-300 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-1.5">
+              <h2
+                id="get-started-title"
+                className="font-display text-2xl font-bold text-neutral-900 dark:text-white tracking-tight"
+              >
+                Get Started
+              </h2>
+              <p className="text-xs text-neutral-600 dark:text-neutral-300 leading-relaxed">
+                Sign in to unlock your pass, sync watch history, and stream Ugandan movies, series &amp; K-dramas across all your devices.
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                setOneTapVisible(false);
-                sessionStorage.setItem('ug_onetap_dismissed', '1');
-              }}
-              aria-label="Dismiss sign in prompt"
-              className="text-neutral-400 hover:text-neutral-700 dark:hover:text-white cursor-pointer"
-            >
-              <X className="w-4 h-4" />
-            </button>
+
+            <div className="space-y-2.5 text-xs text-neutral-700 dark:text-neutral-200">
+              <div className="flex items-center gap-2.5">
+                <Ticket className="w-4 h-4 text-[#F5B324] shrink-0" />
+                <span>Instant Mobile Money, Card &amp; Code pass unlock</span>
+              </div>
+              <div className="flex items-center gap-2.5">
+                <Download className="w-4 h-4 text-emerald-500 shrink-0" />
+                <span>Offline downloads &amp; synced resume playback</span>
+              </div>
+              <div className="flex items-center gap-2.5">
+                <ShieldCheck className="w-4 h-4 text-[#F5B324] shrink-0" />
+                <span>One account across phone, tablet &amp; Smart TV</span>
+              </div>
+            </div>
+
+            {authToast && (
+              <p className="text-xs font-medium text-[#E53946]">{authToast}</p>
+            )}
+
+            <div className="space-y-2.5 pt-1">
+              <button
+                type="button"
+                onClick={handleSignIn}
+                className="w-full h-12 rounded-xl bg-[#F5B324] hover:bg-amber-400 text-[#0B0D11] text-sm font-bold shadow-lg inline-flex items-center justify-center gap-2.5 transition-transform active:scale-[0.99] cursor-pointer"
+              >
+                <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                  <path
+                    fill="currentColor"
+                    d="M21.35 11.1h-9.17v2.73h6.51c-.33 3.81-3.5 5.44-6.5 5.44C8.36 19.27 5 16.25 5 12c0-4.1 3.2-7.27 7.2-7.27 3.09 0 4.9 1.97 4.9 1.97L19 4.72S16.56 2 12.1 2C6.42 2 2.03 6.8 2.03 12c0 5.05 4.13 10 10.22 10 5.35 0 9.25-3.67 9.25-9.09 0-1.15-.15-1.81-.15-1.81Z"
+                  />
+                </svg>
+                Get Started with Google
+              </button>
+
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOneTapVisible(false);
+                    sessionStorage.setItem('ug_onetap_dismissed', '1');
+                    setPlansModal({ open: true, focusAdult: false, mode: 'plans' });
+                  }}
+                  className="h-10 rounded-xl border border-neutral-300 dark:border-white/15 hover:border-[#F5B324] text-xs font-semibold text-neutral-800 dark:text-neutral-200 cursor-pointer"
+                >
+                  Plans &amp; Codes
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOneTapVisible(false);
+                    sessionStorage.setItem('ug_onetap_dismissed', '1');
+                  }}
+                  className="h-10 rounded-xl bg-neutral-100 dark:bg-white/10 hover:bg-neutral-200 dark:hover:bg-white/15 text-xs font-semibold text-neutral-700 dark:text-neutral-200 cursor-pointer"
+                >
+                  Browse First
+                </button>
+              </div>
+            </div>
           </div>
-          <button
-            type="button"
-            onClick={handleSignIn}
-            className="mt-3 w-full h-10 rounded-xl bg-[#F5B324] hover:bg-amber-400 text-[#0B0D11] text-xs font-bold cursor-pointer"
-          >
-            Continue with Google
-          </button>
         </div>
       )}
 
@@ -1516,6 +1624,10 @@ function UGstreamApp() {
         onOpenPlans={() => setPlansModal({ open: true, focusAdult: false })}
         onPlayItem={handleOpenItem}
         onRequireSignIn={handleSignIn}
+        onOpenGetStarted={() => {
+          sessionStorage.removeItem('ug_onetap_dismissed');
+          setOneTapVisible(true);
+        }}
       />
 
       <NotificationsPanel

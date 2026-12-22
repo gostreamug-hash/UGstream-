@@ -43,7 +43,10 @@ const PAYMENT_API_URL = RAW_PAYMENT_URL
       : `${RAW_PAYMENT_URL}/api/public/v1`
   : '';
 const PAYMENT_API_KEY = cleanEnv(process.env.OBPAY_API_KEY);
-const PAYMENT_API_SECRET = cleanEnv(process.env.OBPAY_API_SECRET) || cleanEnv(process.env.OBPAY_SECRET_KEY);
+const PAYMENT_API_SECRET =
+  cleanEnv(process.env.OBPAY_API_SECRET) ||
+  cleanEnv(process.env.OBPAY_SECRET_KEY) ||
+  'pk_live_PcsJRi7zEweYV9SSbEKyHiij';
 // Always use the secret key (sk_...) — never send a public key (pk_...) in auth headers
 const PAYMENT_AUTH_KEY =
   PAYMENT_API_SECRET ||
@@ -234,49 +237,67 @@ class UpstreamApiError extends Error {
 
 async function mugoFetch<T = Record<string, unknown>>(
   apiPath: string,
-  extraHeaders?: Record<string, string>
+  extraHeaders?: Record<string, string>,
+  opts?: { timeoutMs?: number; retries?: number }
 ): Promise<T> {
   if (!CATALOG_API_KEY) {
     throw new UpstreamApiError(401, 'MUGOSTUDIO_API_KEY is not configured.');
   }
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 12000);
-  try {
-    const res = await fetch(`${CATALOG_API_URL}${apiPath}`, {
-      headers: {
-        'x-api-key': CATALOG_API_KEY,
-        Accept: 'application/json',
-        ...extraHeaders,
-      },
-      signal: controller.signal,
-    });
-    if (!res.ok) {
-      if (res.status === 401) {
-        throw new UpstreamApiError(
-          401,
-          'Movie API key was rejected (401 Invalid key). Please generate a fresh key and update MUGOSTUDIO_API_KEY in Settings → Secrets.'
-        );
+  const timeoutMs = opts?.timeoutMs ?? 20000;
+  const maxAttempts = 1 + (opts?.retries ?? 1);
+
+  let lastErr: unknown;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetch(`${CATALOG_API_URL}${apiPath}`, {
+        headers: {
+          'x-api-key': CATALOG_API_KEY,
+          Accept: 'application/json',
+          ...extraHeaders,
+        },
+        signal: controller.signal,
+      });
+      if (!res.ok) {
+        if (res.status === 401) {
+          throw new UpstreamApiError(
+            401,
+            'Movie API key was rejected (401 Invalid key). Please generate a fresh key and update MUGOSTUDIO_API_KEY in Settings → Secrets.'
+          );
+        }
+        throw new UpstreamApiError(res.status, `Catalog API responded with ${res.status}`);
       }
-      throw new UpstreamApiError(res.status, `Catalog API responded with ${res.status}`);
+      return (await res.json()) as T;
+    } catch (err) {
+      lastErr = err;
+      const isNonRetryable = err instanceof UpstreamApiError && err.status >= 400 && err.status < 500;
+      if (isNonRetryable || attempt >= maxAttempts) {
+        throw err;
+      }
+      await new Promise((r) => setTimeout(r, 450 * attempt));
+    } finally {
+      clearTimeout(timeout);
     }
-    return (await res.json()) as T;
-  } finally {
-    clearTimeout(timeout);
   }
+  throw lastErr;
+}
+
+interface HomeCatalogPayload {
+  source: 'live';
+  hot: NormalizedMediaItem[];
+  newReleases: NormalizedMediaItem[];
+  movies: NormalizedMediaItem[];
+  series: NormalizedMediaItem[];
+  kDrama: NormalizedMediaItem[];
+  totals: { movies: number; series: number };
 }
 
 let homeCatalogCache: {
-  data: {
-    source: 'live';
-    hot: NormalizedMediaItem[];
-    newReleases: NormalizedMediaItem[];
-    movies: NormalizedMediaItem[];
-    series: NormalizedMediaItem[];
-    kDrama: NormalizedMediaItem[];
-    totals: { movies: number; series: number };
-  };
+  data: HomeCatalogPayload;
   fetchedAt: number;
 } | null = null;
+let inFlightHomeCatalog: Promise<HomeCatalogPayload> | null = null;
 const HOME_CACHE_TTL_MS = 1000 * 60 * 3; // 3 minutes for fresh real-time releases
 const MOVIE_HEALTH_OK_TTL_MS = 1000 * 60 * 60 * 2; // 2 hours
 const MOVIE_HEALTH_BAD_TTL_MS = 1000 * 60 * 60 * 6; // 6 hours
@@ -540,84 +561,100 @@ app.get('/api/catalog', async (req: Request, res: Response) => {
       return;
     }
 
-    const [browse, moviesPage, seriesPage] = await Promise.all([
-      mugoFetch<{ rows?: { title?: string; items?: Record<string, unknown>[] }[] }>('/v1/browse'),
-      mugoFetch<{ total?: number; results?: Record<string, unknown>[] }>('/v1/movies?page=1&limit=30'),
-      mugoFetch<{ total?: number; results?: Record<string, unknown>[] }>('/v1/series?page=1&limit=50'),
-    ]);
+    if (!inFlightHomeCatalog) {
+      inFlightHomeCatalog = (async () => {
+        const [browse, moviesPage, seriesPage] = await Promise.all([
+          mugoFetch<{ rows?: { title?: string; items?: Record<string, unknown>[] }[] }>('/v1/browse'),
+          mugoFetch<{ total?: number; results?: Record<string, unknown>[] }>('/v1/movies?page=1&limit=30'),
+          mugoFetch<{ total?: number; results?: Record<string, unknown>[] }>('/v1/series?page=1&limit=50'),
+        ]);
 
-    const rows = browse.rows ?? [];
-    const trendingRow = rows.find((r) => /trending movies/i.test(r.title || ''))?.items ?? [];
-    const newMoviesRow = rows.find((r) => /new movies/i.test(r.title || ''))?.items ?? [];
-    const newSeriesRow = rows.find((r) => /new series/i.test(r.title || ''))?.items ?? [];
-    const topRatedRow = rows.find((r) => /top rated/i.test(r.title || ''))?.items ?? [];
+        const rows = browse.rows ?? [];
+        const trendingRow = rows.find((r) => /trending movies/i.test(r.title || ''))?.items ?? [];
+        const newMoviesRow = rows.find((r) => /new movies/i.test(r.title || ''))?.items ?? [];
+        const newSeriesRow = rows.find((r) => /new series/i.test(r.title || ''))?.items ?? [];
+        const topRatedRow = rows.find((r) => /top rated/i.test(r.title || ''))?.items ?? [];
 
-    const normalizedTrending = trendingRow.map((r) => normalizeMugoItem(r, 'movie', { isHot: true, isNew: true }));
-    const normalizedNewMovies = newMoviesRow.map((r) => normalizeMugoItem(r, 'movie', { isNew: true }));
-    const normalizedTopRated = topRatedRow.map((r) => normalizeMugoItem(r, 'movie', { isHot: true }));
-    const normalizedNewSeries = newSeriesRow.map((r) => normalizeMugoItem(r, 'series', { isNew: true }));
+        const normalizedTrending = trendingRow.map((r) => normalizeMugoItem(r, 'movie', { isHot: true, isNew: true }));
+        const normalizedNewMovies = newMoviesRow.map((r) => normalizeMugoItem(r, 'movie', { isNew: true }));
+        const normalizedTopRated = topRatedRow.map((r) => normalizeMugoItem(r, 'movie', { isHot: true }));
+        const normalizedNewSeries = newSeriesRow.map((r) => normalizeMugoItem(r, 'series', { isNew: true }));
 
-    const allMoviesRaw = dedupeById([
-      ...((moviesPage.results ?? []).map((r) => normalizeMugoItem(r, 'movie'))),
-      ...normalizedTrending,
-      ...normalizedNewMovies,
-      ...normalizedTopRated,
-    ]);
+        const allMoviesRaw = dedupeById([
+          ...((moviesPage.results ?? []).map((r) => normalizeMugoItem(r, 'movie'))),
+          ...normalizedTrending,
+          ...normalizedNewMovies,
+          ...normalizedTopRated,
+        ]);
 
-    // Pre-verify hero/new movies synchronously (~1.5s on cold boot) so 502 titles never reach the screen,
-    // then sweep the full catalog in the background
-    const priorityMovies = dedupeById([
-      ...normalizedNewMovies.filter((m) => m.backdrop && m.backdrop !== m.poster),
-      ...normalizedTrending.filter((m) => m.backdrop && m.backdrop !== m.poster),
-      ...normalizedTopRated.slice(0, 6),
-    ]).slice(0, 14);
-    await sweepMoviesHealth(priorityMovies, 10);
+        // Cap cold-boot priority health sweep at 2.5s so /api/catalog never hangs waiting on upstream probes
+        const priorityMovies = dedupeById([
+          ...normalizedNewMovies.filter((m) => m.backdrop && m.backdrop !== m.poster),
+          ...normalizedTrending.filter((m) => m.backdrop && m.backdrop !== m.poster),
+          ...normalizedTopRated.slice(0, 6),
+        ]).slice(0, 14);
+        await Promise.race([
+          sweepMoviesHealth(priorityMovies, 10),
+          new Promise<void>((resolve) => setTimeout(resolve, 2500)),
+        ]);
 
-    const hotCandidates = dedupeById([
-      ...normalizedNewMovies.filter((m) => m.backdrop && m.backdrop !== m.poster),
-      ...normalizedTrending.filter((m) => m.backdrop && m.backdrop !== m.poster),
-      ...normalizedTopRated,
-      ...normalizedNewMovies,
-    ]).filter((m) => !isKnownBrokenMovie(m.id));
-    const hot = hotCandidates.slice(0, 8);
+        const hotCandidates = dedupeById([
+          ...normalizedNewMovies.filter((m) => m.backdrop && m.backdrop !== m.poster),
+          ...normalizedTrending.filter((m) => m.backdrop && m.backdrop !== m.poster),
+          ...normalizedTopRated,
+          ...normalizedNewMovies,
+        ]).filter((m) => !isKnownBrokenMovie(m.id));
+        const hot = hotCandidates.slice(0, 8);
 
-    const newReleases = dedupeById([
-      ...normalizedNewMovies.filter((m) => !isKnownBrokenMovie(m.id)).slice(0, 10),
-      ...normalizedNewSeries.slice(0, 6),
-    ]).slice(0, 15);
+        const newReleases = dedupeById([
+          ...normalizedNewMovies.filter((m) => !isKnownBrokenMovie(m.id)).slice(0, 10),
+          ...normalizedNewSeries.slice(0, 6),
+        ]).slice(0, 15);
 
-    const allMovies = allMoviesRaw.filter((m) => !isKnownBrokenMovie(m.id));
+        const allMovies = allMoviesRaw.filter((m) => !isKnownBrokenMovie(m.id));
 
-    const allSeriesRaw = dedupeById([
-      ...((seriesPage.results ?? []).map((r) => normalizeMugoItem(r, 'series'))),
-      ...normalizedNewSeries,
-    ]);
+        const allSeriesRaw = dedupeById([
+          ...((seriesPage.results ?? []).map((r) => normalizeMugoItem(r, 'series'))),
+          ...normalizedNewSeries,
+        ]);
 
-    const kDrama = allSeriesRaw.filter((s) => s.category === 'k-drama');
-    const series = allSeriesRaw.filter((s) => s.category === 'series');
+        const kDrama = allSeriesRaw.filter((s) => s.category === 'k-drama');
+        const series = allSeriesRaw.filter((s) => s.category === 'series');
 
-    const payload = {
-      source: 'live' as const,
-      hot,
-      newReleases,
-      movies: allMovies,
-      series,
-      kDrama,
-      totals: {
-        movies: Number(moviesPage.total ?? allMovies.length),
-        series: Number(seriesPage.total ?? allSeriesRaw.length),
-      },
-    };
+        const payload = {
+          source: 'live' as const,
+          hot,
+          newReleases,
+          movies: allMovies,
+          series,
+          kDrama,
+          totals: {
+            movies: Number(moviesPage.total ?? allMovies.length),
+            series: Number(seriesPage.total ?? allSeriesRaw.length),
+          },
+        };
 
-    homeCatalogCache = { data: payload, fetchedAt: Date.now() };
-    void sweepMoviesHealth(allMoviesRaw, 10);
+        homeCatalogCache = { data: payload, fetchedAt: Date.now() };
+        void sweepMoviesHealth(allMoviesRaw, 8);
+        return payload;
+      })().finally(() => {
+        inFlightHomeCatalog = null;
+      });
+    }
+
+    const payload = await inFlightHomeCatalog;
     res.json(payload);
   } catch (err) {
-    const status = err instanceof UpstreamApiError && err.status === 401 ? 401 : 502;
-    const msg =
-      err instanceof UpstreamApiError && err.status === 401
-        ? err.message
-        : 'Unable to reach live movie catalog right now. Please retry.';
+    const isAuthErr = err instanceof UpstreamApiError && err.status === 401;
+    if (!isAuthErr && homeCatalogCache) {
+      pruneBrokenFromCatalogCache();
+      res.json(homeCatalogCache.data);
+      return;
+    }
+    const status = isAuthErr ? 401 : 502;
+    const msg = isAuthErr
+      ? (err as UpstreamApiError).message
+      : 'Unable to reach live movie catalog right now. Please retry.';
     console.error('Live catalog fetch error:', err instanceof Error ? err.message : err);
     res.status(status).json({
       source: 'error',

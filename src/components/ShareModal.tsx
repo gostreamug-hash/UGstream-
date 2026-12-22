@@ -61,7 +61,8 @@ export const ShareModal: React.FC<ShareModalProps> = ({ open, item, onClose }) =
 
   if (!open) return null;
 
-  const baseUrl = typeof window !== 'undefined' ? window.location.origin : 'https://ugstream.app';
+  const rawOrigin = typeof window !== 'undefined' ? window.location.origin : 'https://ugstream.app';
+  const baseUrl = rawOrigin.replace('://ais-dev-', '://ais-pre-');
   const shareUrl = item ? `${baseUrl}?watch=${encodeURIComponent(item.id)}` : baseUrl;
   const shareText = item
     ? `Watch "${item.title}" on UGstream — Movies, Series & K-Drama starting at UGX 1,000!`
